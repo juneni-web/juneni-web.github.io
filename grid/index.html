@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Grid Repair: 离网能源舱排雷战</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: #0d1117;
+    color: #e6edf3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 12px;
+  }
+  .container {
+    width: 100%;
+    max-width: 480px;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.6);
+  }
+  header {
+    text-align: center;
+    margin-bottom: 12px;
+  }
+  header h1 {
+    font-size: 1.35rem;
+    color: #3fb950;
+    letter-spacing: 0.5px;
+  }
+  header p {
+    font-size: 0.82rem;
+    color: #8b949e;
+    margin-top: 4px;
+  }
+  .hud {
+    display: flex;
+    justify-content: space-between;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    font-weight: bold;
+  }
+  .hud-item { text-align: center; }
+  .hud-label { font-size: 0.72rem; color: #8b949e; display: block; }
+  .hud-val { font-size: 1.2rem; color: #58a6ff; }
+  #time-val.urgent { color: #f85149; animation: pulse 0.6s infinite alternate; }
+  #score-val { color: #3fb950; }
+  #combo-val { color: #d29922; }
+
+  .stage-banner {
+    text-align: center;
+    font-size: 0.85rem;
+    background: rgba(56, 139, 253, 0.15);
+    color: #58a6ff;
+    padding: 6px;
+    border-radius: 8px;
+    margin-bottom: 12px;
+    border: 1px solid rgba(56, 139, 253, 0.3);
+  }
+
+  .feedback-toast {
+    min-height: 28px;            /* 自适应高度：长搭配两行时完整显示 */
+    text-align: center;
+    font-size: 0.88rem;
+    font-weight: bold;
+    margin-bottom: 8px;
+    line-height: 1.5;
+    padding: 4px 6px;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    border-radius: 6px;
+    transition: all 0.2s;
+  }
+  .toast-ok { color: #3fb950; background: rgba(63, 185, 80, 0.12); }
+  .toast-err { color: #f85149; background: rgba(248, 81, 73, 0.15); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .pod {
+    background: #0d1117;
+    border: 2px solid #30363d;
+    border-radius: 12px;
+    min-height: 96px;          /* 改为最小高度，长搭配可自适应撑高，不再被遮挡 */
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 20px 8px 8px;     /* 顶部留白给 pod-tag，避免与第一行重叠 */
+    text-align: center;
+    position: relative;
+    cursor: pointer;
+    transition: transform 0.1s, border-color 0.15s, background 0.15s;
+  }
+  .pod:active { transform: scale(0.96); }
+  .pod-tag {
+    position: absolute;
+    top: 6px;
+    left: 8px;
+    font-size: 0.65rem;
+    color: #484f58;
+  }
+  .pod.active {
+    background: #1f2937;
+    border-color: #58a6ff;
+    box-shadow: 0 0 12px rgba(88, 166, 255, 0.25);
+  }
+  .pod.hit-ok {
+    background: rgba(63, 185, 80, 0.25) !important;
+    border-color: #3fb950 !important;
+  }
+  .pod.hit-err {
+    background: rgba(248, 81, 73, 0.25) !important;
+    border-color: #f85149 !important;
+  }
+  .phrase-text {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: #f0f6fc;
+    line-height: 1.3;
+    width: 100%;
+    overflow-wrap: break-word;   /* 长单词/搭配允许换行，不被裁切 */
+    word-break: break-word;
+  }
+  .pod.idle .phrase-text {
+    color: #30363d;
+    font-size: 0.8rem;
+    font-weight: normal;
+  }
+
+  .btn {
+    width: 100%;
+    padding: 13px;
+    font-size: 1.05rem;
+    font-weight: bold;
+    border: none;
+    border-radius: 10px;
+    background: #238636;
+    color: #fff;
+    cursor: pointer;
+  }
+  .btn:hover { background: #2ea043; }
+
+  .shake { animation: shake 0.3s; }
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-6px); }
+    75% { transform: translateX(6px); }
+  }
+  @keyframes pulse {
+    from { opacity: 1; }
+    to { opacity: 0.5; }
+  }
+
+  /* Report Modal */
+  #report-view { display: none; }
+  .report-card {
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 14px;
+    margin-bottom: 12px;
+  }
+  .report-stats {
+    display: flex;
+    justify-content: space-around;
+    margin: 10px 0;
+    text-align: center;
+  }
+  .stat-num { font-size: 1.4rem; font-weight: bold; color: #3fb950; }
+  .mistake-list {
+    max-height: 340px;
+    overflow-y: auto;
+    font-size: 0.85rem;
+  }
+  .mistake-item { overflow-wrap: break-word; word-break: break-word; }
+  .mistake-item {
+    background: #161b22;
+    border-left: 3px solid #f85149;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    border-radius: 4px;
+  }
+  .mistake-item .ok { color: #3fb950; font-weight: bold; }
+  .mistake-item .err { color: #f85149; text-decoration: line-through; }
+  .mistake-item .note { color: #8b949e; font-size: 0.78rem; margin-top: 2px; }
+</style>
+</head>
+<body>
+
+<div class="container" id="game-container">
+  <header>
+    <h1>⚡ Grid Repair: 离网能源舱排雷战</h1>
+    <p>击中【地道固定搭配】+100分 | 误击【中式陷阱】-50分</p>
+  </header>
+
+  <div id="start-view">
+    <div class="report-card" style="font-size:0.88rem; line-height:1.5; color:#c9d1d9;">
+      <p style="margin-bottom:8px;"><strong>🛠️ 任务说明（限时 4 分钟）：</strong></p>
+      <p>• <strong>前 120 秒（Stage 1）</strong>：修复亚利桑那离网屋 6 个故障节点，解锁主课文《Off the Grid》。</p>
+      <p>• <strong>后 120 秒（Stage 2 + 冲刺）</strong>：装配大学绿色校园节能模块，储备提案弹药库。</p>
+      <p style="margin-top:8px; color:#d29922;">⚠️ 切勿盲点！每轮亮起 2-3 个短语，逐个停留 5.0–5.8 秒，看清介词与动词搭配再下手。</p>
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:10px;">
+      <input type="text" id="stuClass" maxlength="16" placeholder="班级（如：英语2301）" style="flex:1;min-width:0;padding:12px;background:#0d1117;border:1px solid #30363d;border-radius:9px;color:#e6edf3;font-size:0.95rem;text-align:center;outline:none;">
+      <input type="text" id="stuSid" maxlength="16" placeholder="学号（如：20230101）" style="flex:1;min-width:0;padding:12px;background:#0d1117;border:1px solid #30363d;border-radius:9px;color:#e6edf3;font-size:0.95rem;text-align:center;outline:none;">
+    </div>
+    <button class="btn" onclick="startGame()">启动能源舱修复（240s）</button>
+    <p style="text-align:center;font-size:0.72rem;color:#8b949e;margin-top:8px;">做完点「复制成绩」，把口令发给老师即可</p>
+  </div>
+
+  <div id="play-view" style="display:none;">
+    <div class="hud">
+      <div class="hud-item"><span class="hud-label">剩余时间</span><span class="hud-val" id="time-val">240s</span></div>
+      <div class="hud-item"><span class="hud-label">当前得分</span><span class="hud-val" id="score-val">0</span></div>
+      <div class="hud-item"><span class="hud-label">连击 Combo</span><span class="hud-val" id="combo-val">0</span></div>
+    </div>
+
+    <div class="stage-banner" id="stage-banner">Stage 1：离网系统故障排雷（停留 5.8s）</div>
+    <div class="feedback-toast" id="feedback-toast">准备扫描故障节点...</div>
+
+    <div class="grid" id="grid">
+      <div class="pod idle" data-idx="0" onclick="hitPod(0)"><span class="pod-tag">NODE 01 · 太阳能架</span><div class="phrase-text">STANDBY</div></div>
+      <div class="pod idle" data-idx="1" onclick="hitPod(1)"><span class="pod-tag">NODE 02 · 风力涡轮</span><div class="phrase-text">STANDBY</div></div>
+      <div class="pod idle" data-idx="2" onclick="hitPod(2)"><span class="pod-tag">NODE 03 · 储水箱泵</span><div class="phrase-text">STANDBY</div></div>
+      <div class="pod idle" data-idx="3" onclick="hitPod(3)"><span class="pod-tag">NODE 04 · 电池阵列</span><div class="phrase-text">STANDBY</div></div>
+      <div class="pod idle" data-idx="4" onclick="hitPod(4)"><span class="pod-tag">NODE 05 · 排污管网</span><div class="phrase-text">STANDBY</div></div>
+      <div class="pod idle" data-idx="5" onclick="hitPod(5)"><span class="pod-tag">NODE 06 · 智能逆变</span><div class="phrase-text">STANDBY</div></div>
+    </div>
+  </div>
+
+  <div id="report-view">
+    <div class="report-card">
+      <h3 style="text-align:center; color:#58a6ff; margin-bottom:6px;">📊 能源舱修复战绩诊断单</h3>
+      <div class="report-stats">
+        <div><div class="stat-num" id="final-score">0</div><div class="hud-label">最终得分</div></div>
+        <div><div class="stat-num" id="final-acc">0%</div><div class="hud-label">排雷准确率</div></div>
+        <div><div class="stat-num" id="final-combo">0</div><div class="hud-label">最高连击</div></div>
+      </div>
+            <p style="font-size:0.8rem; color:#8b949e; text-align:center;">点下面按钮复制成绩，发到班级群 / 学习通，老师统一汇总</p>
+      <button class="btn" style="margin-top:8px;background:#8957e5;" onclick="copyResult()">📋 复制成绩口令</button>
+      <textarea id="result-code" readonly rows="3" style="width:100%;margin-top:8px;font-size:0.75rem;background:#0d1117;color:#f0c45c;border:1px solid #30363d;border-radius:6px;padding:8px;user-select:text;"></textarea>
+      <div id="copy-tip" style="text-align:center;font-size:0.75rem;color:#8b949e;margin-top:4px;"></div>
+    </div>
+
+    <h4 style="font-size:0.92rem; margin-bottom:8px; color:#f85149;">📌 本局误击/漏掉的易错搭配诊断：</h4>
+    <div class="mistake-list" id="mistake-list"></div>
+    <button class="btn" style="margin-top:10px;" onclick="startGame()">再次挑战（刷高准确率）</button>
+    <p style="text-align:center;font-size:0.68rem;color:#484f58;margin-top:10px;"><a href="?view=teacher" style="color:#484f58;text-decoration:none;">老师汇总入口</a></p>
+  </div>
+</div>
+
+<script>
+const stage1Bank = [
+  { ok: "set about looking for", err: "set out looking for", note: "set about doing sth（着手做）vs set out to do sth" },
+  { ok: "inquire about the property", err: "inquire for the property", note: "打听/询问某事固定用 inquire about" },
+  { ok: "be confronted with challenges", err: "be confronted to challenges", note: "面临困难固定搭配 be confronted with" },
+  { ok: "become familiar with", err: "become familiar to", note: "人熟悉物用 with；物为人所熟知用 to" },
+  { ok: "be diligent with power", err: "be diligent on power", note: "在具体事务上用心/勤勉常用 be diligent with" },
+  { ok: "be connected to utilities", err: "be connected on utilities", note: "物理或设施接入公共管网用 be connected to" },
+  { ok: "be mounted on a rack", err: "be mounted in a rack", note: "安装在支架表面用 on" },
+  { ok: "consist of eight panels", err: "consist in eight panels", note: "由……组成用 consist of；在于用 consist in" },
+  { ok: "take water for granted", err: "take water as granted", note: "认为理所当然固定习语 take... for granted" },
+  { ok: "put in an offer", err: "put up an offer", note: "正式出价/报价买房用 put in an offer" },
+  { ok: "haul in fresh water", err: "haul up fresh water", note: "从外地运入物资用 haul in" },
+  { ok: "pump water into tanks", err: "pump water onto tanks", note: "把水抽进水箱内部用 into" },
+  { ok: "the plumbing backed up", err: "the plumbing backed off", note: "管道堵塞污水倒灌用 back up" },
+  { ok: "the power goes out", err: "the power goes off", note: "突发停电最地道表达为 the power goes out" },
+  { ok: "learn the ins and outs", err: "learn the ups and downs", note: "the ins and outs（来龙去脉/细节）vs ups and downs（盛衰起伏）" },
+  { ok: "at any given time", err: "in any given time", note: "在任何给定时间点介词用 at" }
+];
+
+const stage2Bank = [
+  { ok: "reduce the amount of trash", err: "reduce the number of trash", note: "trash 为不可数名词，用 amount of" },
+  { ok: "make adjustments to", err: "do adjustments to", note: "做出调整动词搭配用 make adjustments" },
+  { ok: "avoid over-consumption", err: "avoid over-consuming", note: "过度消耗名词形式为 over-consumption" },
+  { ok: "take digital notes", err: "make digital notes", note: "电子化记笔记地道动词用 take notes" },
+  { ok: "print double-sided", err: "print double-side", note: "双面打印复合形容词必须加 -ed" },
+  { ok: "unplug idle electronics", err: "unplug lazy electronics", note: "闲置的电器用地道形容词 idle" },
+  { ok: "refuse disposable tableware", err: "refuse one-time tableware", note: "一次性餐具用 disposable，避免中式 one-time" },
+  { ok: "eat plant-based meals", err: "eat plant-base meals", note: "植物性/素食复合形容词为 plant-based" },
+  { ok: "take public transit", err: "take public traffic", note: "公共交通系统用 public transit" },
+  { ok: "carry reusable bottles", err: "carry reuse bottles", note: "可重复使用的形容词为 reusable" },
+  { ok: "use natural light", err: "use nature light", note: "自然光用形容词 natural light" },
+  { ok: "sort and recycle waste", err: "sort and recycle wastes", note: "泛指垃圾废料 waste 不可数" },
+  { ok: "become self-sustainable", err: "become self-sustain", note: "自我可持续的形容词为 self-sustainable" },
+  { ok: "move to the country", err: "move to country", note: "搬到乡下必须加定冠词 the country" }
+];
+
+// ===== 音效（Web Audio，无需音频文件，首次点击时初始化）=====
+let audioCtx = null;
+function initAudio(){ try{ if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended') audioCtx.resume(); }catch(e){} }
+function tone(freq, dur, type, vol){
+  if(!audioCtx) return;
+  try{
+    const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+    o.type=type||'sine'; o.frequency.value=freq;
+    g.gain.setValueAtTime(vol||0.12, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime+dur);
+    o.connect(g).connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+dur);
+  }catch(e){}
+}
+function sfxOk(){ // 做对：上行双音，清脆
+  tone(760,.09,'sine',.12);
+  setTimeout(()=>tone(1180,.14,'sine',.11), 70);
+}
+function sfxNo(){ // 做错：下行双音，明显但不刺耳
+  tone(300,.16,'triangle',.13);
+  setTimeout(()=>tone(180,.22,'triangle',.12), 110);
+}
+
+let timeLeft = 240;
+const TOTAL_TIME = 240;
+const HOLD_STAGE1 = 5800;   // 每轮停留：5.8 秒（原 4.3 + 1.5）
+const HOLD_STAGE2 = 5400;   // 5.4 秒（原 3.9 + 1.5）
+const HOLD_SPRINT = 5000;   // 5.0 秒（原 3.5 + 1.5）
+let score = 0;
+let combo = 0;
+let maxCombo = 0;
+let totalClicks = 0;
+let correctClicks = 0;
+let timerInterval = null;
+let waveTimeout = null;
+let podStates = Array(6).fill(null);
+let roundLocked = false;   // 本轮是否已判错（防止点错后蒙对）
+let mistakesMap = new Map();
+
+function startGame() {
+  initAudio();
+  timeLeft = TOTAL_TIME;
+  score = 0;
+  combo = 0;
+  maxCombo = 0;
+  totalClicks = 0;
+  correctClicks = 0;
+  mistakesMap.clear();
+
+  document.getElementById('start-view').style.display = 'none';
+  document.getElementById('report-view').style.display = 'none';
+  document.getElementById('play-view').style.display = 'block';
+  updateHUD();
+
+  clearInterval(timerInterval);
+  clearTimeout(waveTimeout);
+
+  timerInterval = setInterval(() => {
+    timeLeft--;
+    updateHUD();
+    if (timeLeft <= 0) {
+      endGame();
+    }
+  }, 1000);
+
+  spawnWave();
+}
+
+function updateHUD() {
+  const timeEl = document.getElementById('time-val');
+  timeEl.textContent = timeLeft + 's';
+  if (timeLeft <= 15) timeEl.classList.add('urgent');
+  else timeEl.classList.remove('urgent');
+
+  document.getElementById('score-val').textContent = score;
+  document.getElementById('combo-val').textContent = combo;
+
+  const banner = document.getElementById('stage-banner');
+  if (timeLeft > 120) {
+    banner.textContent = "Stage 1：离网系统故障排雷（停留 5.8s）";
+    banner.style.color = "#58a6ff";
+  } else if (timeLeft > 55) {
+    banner.textContent = "Stage 2：校园节能模块装配（停留 5.4s）";
+    banner.style.color = "#3fb950";
+  } else {
+    banner.textContent = "Final Sprint：极限冲刺排雷（停留 5.0s）";
+    banner.style.color = "#d29922";
+  }
+}
+
+function resetPods() {
+  const pods = document.querySelectorAll('.pod');
+  pods.forEach((p, idx) => {
+    p.className = 'pod idle';
+    p.querySelector('.phrase-text').textContent = 'STANDBY';
+    podStates[idx] = null;
+  });
+}
+
+function spawnWave() {
+  if (timeLeft <= 0) return;
+  roundLocked = false;
+  resetPods();
+
+  const bank = timeLeft > 120 ? stage1Bank : stage2Bank;
+  const duration = timeLeft > 120 ? HOLD_STAGE1 : (timeLeft > 55 ? HOLD_STAGE2 : HOLD_SPRINT);
+
+  // Pick 2 or 3 random pods
+  const count = Math.random() < 0.5 ? 2 : 3;
+  const indices = [0, 1, 2, 3, 4, 5].sort(() => Math.random() - 0.5).slice(0, count);
+
+  // Pick 1 correct item and (count-1) incorrect items
+  const shuffledBank = [...bank].sort(() => Math.random() - 0.5);
+  const targetItem = shuffledBank[0];
+
+  const pods = document.querySelectorAll('.pod');
+
+  // Assign target to first chosen pod
+  const okIdx = indices[0];
+  podStates[okIdx] = { isCorrect: true, item: targetItem, clicked: false };
+  pods[okIdx].className = 'pod active';
+  pods[okIdx].querySelector('.phrase-text').textContent = targetItem.ok;
+
+  // Assign traps to remaining chosen pods
+  for (let i = 1; i < count; i++) {
+    const trapItem = shuffledBank[i];
+    const pIdx = indices[i];
+    podStates[pIdx] = { isCorrect: false, item: trapItem, clicked: false };
+    pods[pIdx].className = 'pod active';
+    pods[pIdx].querySelector('.phrase-text').textContent = trapItem.err;
+  }
+
+  waveTimeout = setTimeout(() => {
+    // Check if target was missed
+    if (podStates[okIdx] && !podStates[okIdx].clicked) {
+      mistakesMap.set(targetItem.ok, targetItem);
+    }
+    spawnWave();
+  }, duration);
+}
+
+function hitPod(idx) {
+  const state = podStates[idx];
+  if (!state || state.clicked || timeLeft <= 0) return;
+  if (roundLocked) return;   // 本轮已判错，后续点击一律不计分，无法蒙对
+
+  state.clicked = true;
+  totalClicks++;
+  const podEl = document.querySelectorAll('.pod')[idx];
+  const toast = document.getElementById('feedback-toast');
+
+  if (state.isCorrect) {
+    correctClicks++;
+    combo++;
+    if (combo > maxCombo) maxCombo = combo;
+    const bonus = combo >= 3 ? 20 : 0;
+    score += (100 + bonus);
+    sfxOk();
+    podEl.classList.add('hit-ok');
+    toast.className = 'feedback-toast toast-ok';
+    toast.textContent = `✅ 修复成功！+${100 + bonus}分 (${state.item.ok})`;
+
+    // 答对后留一点时间看清正确搭配，再进入下一波
+    clearTimeout(waveTimeout);
+    waveTimeout = setTimeout(spawnWave, 900);
+  } else {
+    combo = 0;
+    score = Math.max(0, score - 50);
+    sfxNo();
+    podEl.classList.add('hit-err');
+    mistakesMap.set(state.item.ok, state.item);
+
+    // 锁定本轮：其余节点立即失效，点错后不能靠快速点击蒙对
+    roundLocked = true;
+    podStates.forEach((s, i) => { if (s) s.clicked = true; });
+    // 高亮正确答案，让学生看清
+    const okIdx = podStates.findIndex(s => s && s.isCorrect);
+    if (okIdx >= 0) document.querySelectorAll('.pod')[okIdx].classList.add('hit-ok');
+
+    const container = document.getElementById('game-container');
+    container.classList.remove('shake');
+    void container.offsetWidth;
+    container.classList.add('shake');
+
+    toast.className = 'feedback-toast toast-err';
+    toast.textContent = `❌ 陷阱 -50分！本轮已判错，正确搭配：${state.item.ok}`;
+  }
+  updateHUD();
+}
+
+function endGame() {
+  clearInterval(timerInterval);
+  clearTimeout(waveTimeout);
+  document.getElementById('play-view').style.display = 'none';
+  document.getElementById('report-view').style.display = 'block';
+
+  document.getElementById('final-score').textContent = score;
+  const acc = totalClicks === 0 ? 0 : Math.round((correctClicks / totalClicks) * 100);
+  document.getElementById('final-acc').textContent = acc + '%';
+  document.getElementById('final-combo').textContent = maxCombo;
+
+  const listEl = document.getElementById('mistake-list');
+  listEl.innerHTML = '';
+
+  if (mistakesMap.size === 0) {
+    listEl.innerHTML = '<div style="text-align:center; color:#3fb950; padding:16px;">🎉 完美通关！本局零失误，所有能源节点已全部修复！</div>';
+  } else {
+    mistakesMap.forEach((item) => {
+      const div = document.createElement('div');
+      div.className = 'mistake-item';
+      div.innerHTML = `
+        <div><span class="err">${item.err}</span> → <span class="ok">${item.ok}</span></div>
+        <div class="note">💡 ${item.note}</div>
+      `;
+      listEl.appendChild(div);
+    });
+  }
+  submitScore(acc);
+}
+
+function submitScore(acc) {
+  const g = id => document.getElementById(id);
+  const cls = (g('stuClass').value || '').trim().replace(/[|,;>~]/g, ' ').slice(0, 16) || '未填班级';
+  const sid = (g('stuSid').value || '').trim().replace(/[|,;>~]/g, ' ').slice(0, 16) || '未填学号';
+  const nm = cls + ' ' + sid;
+  const errs = [...mistakesMap.values()].map(it => [it.err, it.ok, it.note || '']);
+  const code = 'GLG|' + nm + '|' + score + '|' + acc + '|' + maxCombo
+    + '|' + correctClicks + '|' + (totalClicks - correctClicks)
+    + '|' + errs.map(e => e[1] + '>' + e[0]).join(';');
+  g('result-code').value = code;
+  g('copy-tip').textContent = '把口令发到班级群 / 学习通，老师会汇总';
+  g('copy-tip').style.color = '#8b949e';
+}
+function copyResult(){
+  const ta = document.getElementById('result-code');
+  const tip = document.getElementById('copy-tip');
+  const txt = ta.value;
+  let done = false;
+  try { ta.focus(); ta.select(); ta.setSelectionRange(0, txt.length); done = document.execCommand('copy'); } catch(e){}
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(()=>{
+      tip.textContent = '✓ 已复制，去班级群粘贴发给老师'; tip.style.color = '#3fb950';
+    }).catch(()=>{
+      tip.textContent = done ? '✓ 已复制，去班级群粘贴发给老师' : '请长按文本框全选复制';
+      tip.style.color = done ? '#3fb950' : '#f0c45c';
+    });
+  } else {
+    tip.textContent = done ? '✓ 已复制，去班级群粘贴发给老师' : '请长按文本框全选复制';
+    tip.style.color = done ? '#3fb950' : '#f0c45c';
+  }
+}
+</script>
+
+<style>
+#teacher-view{max-width:980px;margin:0 auto;padding:16px;}
+#teacher-view h1{font-size:1.4rem;color:#3fb950;margin-bottom:8px;}
+#teacher-view .intro{font-size:0.85rem;color:#8b949e;line-height:1.7;margin-bottom:12px;}
+#teacher-view .intro code{color:#58a6ff;background:#161b22;padding:1px 4px;border-radius:4px;}
+#bulk{width:100%;min-height:180px;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;border-radius:8px;padding:10px;font-size:0.85rem;line-height:1.5;user-select:text;}
+#teacher-view .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;}
+#teacher-view .toolbar button{padding:10px 16px;font-size:0.9rem;font-weight:bold;border:none;border-radius:8px;background:#238636;color:#fff;cursor:pointer;}
+#teacher-view .toolbar button.gray{background:#30363d;}
+#teacher-view .toolbar button.blue{background:#1f6feb;}
+#teacher-view table{width:100%;border-collapse:collapse;font-size:0.85rem;margin-bottom:20px;}
+#teacher-view th,#teacher-view td{border:1px solid #30363d;padding:8px 10px;text-align:left;}
+#teacher-view th{background:#161b22;color:#8b949e;}
+#teacher-view .sec-title{font-size:1rem;color:#58a6ff;margin:18px 0 8px;}
+#teacher-view .rank1{color:#ffd76a;font-weight:bold;}
+</style>
+
+<div id="teacher-view" style="display:none;">
+  <h1>📊 Grid 排雷 · 成绩汇总（老师端）</h1>
+  <div class="intro">
+    学生做完会复制一段<b style="color:#f0c45c;">口令</b>发到群里。<br>
+    把整段口令（可多行、可夹带其他文字）粘贴到下面，点「生成汇总」，即可看到排行榜和全班易错语块。<br>
+    口令形如 <code>GLG|英语2301 20230101|1200|100|8|8|0|set out&gt;set about;...</code>
+  </div>
+  <textarea id="bulk" placeholder="在这里粘贴学生发来的口令，每行一条…"></textarea>
+  <div class="toolbar">
+    <button onclick="genReport()">生成汇总</button>
+    <button class="gray" onclick="document.getElementById('bulk').value='';document.getElementById('report-area').innerHTML='';">清空</button>
+    <button class="blue" onclick="exportCSV()">导出 CSV</button>
+  </div>
+  <div id="report-area"></div>
+</div>
+
+<script>
+(function(){
+  const t = new URLSearchParams(location.search).get('view') === 'teacher' || location.hash === '#teacher';
+  if (t) {
+    document.getElementById('game-container').style.display = 'none';
+    document.getElementById('teacher-view').style.display = 'block';
+  }
+})();
+function escT(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+let LAST_ROWS = [];
+function parseCodes(text){
+  const lines = text.match(/GLG\|[^\r\n]*/g) || [];
+  const rows = [];
+  lines.forEach(line=>{
+    const p = line.trim().split('|');
+    if (p.length < 8) return;
+    const errs = [];
+    p[7].split(';').forEach(pair=>{
+      if (!pair) return;
+      const i = pair.indexOf('>');
+      if (i < 0) return;
+      const ok = pair.slice(0,i).trim();
+      const bad = pair.slice(i+1).trim();
+      if (bad) errs.push({ok:ok, bad:bad});
+    });
+    rows.push({
+      name: p[1].trim(),
+      score: parseInt(p[2],10)||0,
+      acc: parseInt(p[3],10)||0,
+      combo: parseInt(p[4],10)||0,
+      right: parseInt(p[5],10)||0,
+      wrong: parseInt(p[6],10)||0,
+      errs: errs
+    });
+  });
+  return rows;
+}
+function genReport(){
+  const rows = parseCodes(document.getElementById('bulk').value);
+  LAST_ROWS = rows;
+  const area = document.getElementById('report-area');
+  if (!rows.length){
+    area.innerHTML = '<p style="color:#f85149;">没识别到口令。请确认粘贴内容里有 GLG| 开头的行。</p>';
+    return;
+  }
+  const sorted = rows.slice().sort((a,b)=> b.score-a.score || b.acc-a.acc);
+  const n = rows.length;
+  const avg = Math.round(rows.reduce((s,r)=>s+r.score,0)/n);
+  const avgAcc = Math.round(rows.reduce((s,r)=>s+r.acc,0)/n);
+  let html = '<p style="color:#8b949e;">共识别 <b style="color:#3fb950;">'+n+'</b> 条成绩 · 平均分 <b style="color:#3fb950;">'+avg+'</b> · 平均正确率 <b style="color:#3fb950;">'+avgAcc+'%</b></p>';
+  html += '<div class="sec-title">🏆 排行榜</div><table><tr><th>名次</th><th>班级 · 学号</th><th>得分</th><th>正确率</th><th>连击</th><th>对 / 错</th></tr>';
+  sorted.forEach((r,i)=>{
+    html += '<tr class="'+(i===0?'rank1':'')+'"><td>'+(i+1)+'</td><td>'+escT(r.name)+'</td><td>'+r.score+'</td><td>'+r.acc+'%</td><td>×'+r.combo+'</td><td>'+r.right+' / '+r.wrong+'</td></tr>';
+  });
+  html += '</table>';
+  const cnt = new Map();
+  rows.forEach(r=>r.errs.forEach(e=>{
+    const k = e.bad;
+    if (!cnt.has(k)) cnt.set(k, {bad:k, ok:e.ok, n:0});
+    cnt.get(k).n++;
+  }));
+  const top = Array.from(cnt.values()).sort((a,b)=>b.n-a.n).slice(0,10);
+  html += '<div class="sec-title">⚠️ 全班易错语块（按点错次数）</div>';
+  if (!top.length){
+    html += '<p style="color:#8b949e;">暂无误点记录。</p>';
+  } else {
+    html += '<table><tr><th>易错搭配</th><th>地道搭配</th><th>点错次数</th><th>占提交人数</th></tr>';
+    top.forEach(v=>{
+      html += '<tr><td style="color:#f85149;">'+escT(v.bad)+'</td><td style="color:#3fb950;">'+escT(v.ok)+'</td><td>'+v.n+'</td><td>'+Math.round(v.n/n*100)+'%</td></tr>';
+    });
+    html += '</table>';
+  }
+  area.innerHTML = html;
+}
+function exportCSV(){
+  if (!LAST_ROWS.length){ alert('请先点「生成汇总」'); return; }
+  const lines = ['班级学号,得分,正确率,最高连击,正确数,误点数'];
+  LAST_ROWS.slice().sort((a,b)=>b.score-a.score).forEach(r=>{
+    lines.push('"'+String(r.name).replace(/"/g,'""')+'",'+r.score+','+r.acc+','+r.combo+','+r.right+','+r.wrong);
+  });
+  const blob = new Blob(['\ufeff'+lines.join('\n')], {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'Grid排雷成绩.csv';
+  a.click();
+}
+</script>
+</body>
+</html>
